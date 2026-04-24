@@ -18,7 +18,8 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include <string.h>
+#include "fatfs.h"
+
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
@@ -74,6 +75,8 @@ uint8_t CMD24[] = {0x58, 0x00, 0x00, 0x00, 0x00, 0x01};
 
 // CMD58: Чтение регистра OCR (узнать тип карты и готовность)
 uint8_t CMD58[] = {0x7A, 0x00, 0x00, 0x00, 0x00, 0xFD};
+
+uint8_t CMD16[] = {0x50, 0x00, 0x00, 0x02, 0x00, 0xFF};
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -101,7 +104,6 @@ void cs_reset()
 uint8_t SPI_TransmitReceive(uint8_t b)
 {
   uint8_t res;
-  uint8_t dum = 0xFF;
   HAL_SPI_TransmitReceive(&hspi1, &b, &res, 1, HAL_MAX_DELAY);
   return res;
 }
@@ -117,8 +119,13 @@ uint8_t sd_wait_r1()
     return response;
 }
 
+void sd_get_r7(uint8_t* r7)
+{
+  HAL_SPI_TransmitReceive(&hspi1, (uint8_t[]){0xFF, 0xFF, 0xFF, 0xFF}, r7, 4, HAL_MAX_DELAY);
+}
+
 void sd_wait()
-{ uint8_t dum = 0XFF;
+{ 
   SPI_TransmitReceive(0xFF);
   uint8_t response;
 
@@ -146,10 +153,26 @@ uint8_t sd_cmd(uint8_t* cmdx)
     } while (response == 0xFF && retry < 10);
 
     cs_set();
-    SPI_TransmitReceive(0xFF);
 
     return response;
 }
+
+
+uint8_t sd_cmd(uint8_t cmdx, uint32_t arg)
+{
+  volatile uint8_t response;
+  uint8_t cmd[6];
+
+  cmd[0] = 0x40 | cmdx;
+  cmd[1] = arg >> 24;
+  cmd[2] = arg >> 16;
+  cmd[3] = arg >> 8;
+  cmd[4] = arg & 0xFF;
+  cmd[5] = 0xFF;
+  
+  return sd_cmd(cmd);
+}
+
 
 uint8_t sd_acmd(uint8_t* аcmdx)
 {
@@ -199,9 +222,8 @@ do {
 } while (r1 == 0xFF && retry < 10);
 
 // 4. Если ответ 0x01, считываем остальные 4 байта (Response R7)
-if (r1 == 0x01) {
-    HAL_SPI_TransmitReceive(&hspi1, (uint8_t[]){0xFF, 0xFF, 0xFF, 0xFF}, r7, 4, HAL_MAX_DELAY);
-}
+if (r1 == 0x01) 
+    sd_get_r7(r7);
 
 // 5. Деактивируем карту
 HAL_GPIO_WritePin(SD_CS_GPIO_Port, SD_CS_Pin, GPIO_PIN_SET);
@@ -212,26 +234,46 @@ return r7[3];
 
 void sd_init()
 {
-  uint8_t response;
+  uint8_t r1;
+  uint8_t r7[4];
 
   if(SD_GoIdleState() != SD_R1_IDLE_STATE)
   {
     return;
   }
+  SPI_TransmitReceive(0xFF);
+
   if(sd_cmd8() != 0xAA)
   {
     return;
   }
+  SPI_TransmitReceive(0xFF);
+
   do
   {
-    response = sd_acmd(ACMD41);
-  } while( response == 0x01);
-
-  if(response > 0x00)
+    r1 = sd_acmd(ACMD41);
+  } while( r1 == 0x01);
+  if(r1 > 0x00)
   {
     return;
   }
-  
+  SPI_TransmitReceive(0xFF);
+
+  r1 = sd_cmd(CMD58);
+  if(r1 > 1)
+    return;
+  sd_get_r7(r7);
+  SPI_TransmitReceive(0xFF);
+
+  if((r7[0] >> 6) & 0x01) {
+    // Карта SDHC или SDXC (блочная адресация)
+  } else {
+    // Карта SDSC (байтовая адресация)
+    r1 = sd_cmd(CMD16);
+    SPI_TransmitReceive(0xFF);
+    if (r1 & 0x80) return;
+  }
+
 
 }
 /* USER CODE END 0 */
@@ -265,6 +307,7 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_SPI1_Init();
+  MX_FATFS_Init();
   /* USER CODE BEGIN 2 */
 
   /* USER CODE END 2 */
