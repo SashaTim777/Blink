@@ -32,17 +32,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define SD_CS_GPIO_Port GPIOB
-#define SD_CS_Pin GPIO_PIN_0
 
-#define SD_R1_READY            0x00  // Успех, ошибок нет (0b00000000)
-#define SD_R1_IDLE_STATE       0x01  // Карта в режиме Idle (0b00000001)
-#define SD_R1_ERASE_RESET      0x02  // Сброс стирания (0b00000010)
-#define SD_R1_ILLEGAL_COMMAND  0x04  // Неверная команда (0b00000100)
-#define SD_R1_COM_CRC_ERROR    0x08  // Ошибка CRC (0b00001000)
-#define SD_R1_ERASE_SEQ_ERROR  0x10  // Ошибка последовательности стирания (0b00010000)
-#define SD_R1_ADDRESS_ERROR    0x20  // Ошибка адреса (0b00100000)
-#define SD_R1_PARAMETER_ERROR  0x40  // Ошибка параметра (0b01000000)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -77,12 +67,21 @@ uint8_t CMD24[] = {0x58, 0x00, 0x00, 0x00, 0x00, 0x01};
 uint8_t CMD58[] = {0x7A, 0x00, 0x00, 0x00, 0x00, 0xFD};
 
 uint8_t CMD16[] = {0x50, 0x00, 0x00, 0x02, 0x00, 0xFF};
+
+FATFS fs;
+FATFS *pfs;
+FIL fil;
+FRESULT fres;
+DWORD fre_clust;
+uint32_t total, free;
+char buffer[100];
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_SPI1_Init(void);
+void _Error_Handler(char * file, int line);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -91,191 +90,7 @@ static void MX_SPI1_Init(void);
 /* USER CODE BEGIN 0 */
 
 
-void cs_set()
-{
-  HAL_GPIO_WritePin(SD_CS_GPIO_Port, SD_CS_Pin, GPIO_PIN_SET);
-}
 
-void cs_reset()
-{
-  HAL_GPIO_WritePin(SD_CS_GPIO_Port, SD_CS_Pin, GPIO_PIN_RESET);
-}
-
-uint8_t SPI_TransmitReceive(uint8_t b)
-{
-  uint8_t res;
-  HAL_SPI_TransmitReceive(&hspi1, &b, &res, 1, HAL_MAX_DELAY);
-  return res;
-}
-uint8_t sd_wait_r1()
-{
-  uint8_t response;
-  uint32_t retry = 0;
-    do {
-      response = SPI_TransmitReceive(0xFF);
-      retry++;
-    } while (response == 0xFF && retry < 10);
-
-    return response;
-}
-
-void sd_get_r7(uint8_t* r7)
-{
-  HAL_SPI_TransmitReceive(&hspi1, (uint8_t[]){0xFF, 0xFF, 0xFF, 0xFF}, r7, 4, HAL_MAX_DELAY);
-}
-
-void sd_wait()
-{ 
-  SPI_TransmitReceive(0xFF);
-  uint8_t response;
-
-  do {
-    response = SPI_TransmitReceive(0xFF);
-  } while (response != 0xFF);
-}
-
-uint8_t sd_cmd(uint8_t* cmdx)
-{
-  volatile uint8_t response;
-  uint8_t cmd[6];
-
-  memcpy(cmd, cmdx, 6);
-
-  HAL_Delay(10);
-
-  cs_reset();
-  HAL_SPI_Transmit(&hspi1, cmd, 6, HAL_MAX_DELAY);
-  
- uint32_t retry = 0;
-    do {
-        response = SPI_TransmitReceive(0xFF);
-        retry++;
-    } while (response == 0xFF && retry < 10);
-
-    cs_set();
-
-    return response;
-}
-
-
-uint8_t sd_cmd(uint8_t cmdx, uint32_t arg)
-{
-  volatile uint8_t response;
-  uint8_t cmd[6];
-
-  cmd[0] = 0x40 | cmdx;
-  cmd[1] = arg >> 24;
-  cmd[2] = arg >> 16;
-  cmd[3] = arg >> 8;
-  cmd[4] = arg & 0xFF;
-  cmd[5] = 0xFF;
-  
-  return sd_cmd(cmd);
-}
-
-
-uint8_t sd_acmd(uint8_t* аcmdx)
-{
-  uint8_t resp = sd_cmd(CMD55);
-  if(resp > 1)
-    return 0x00;
-
-  resp = sd_cmd(аcmdx);
-  return resp;
-}
-
-
-// Отправка команды CMD0
-uint8_t SD_GoIdleState(void) {
-    volatile uint8_t response;
-    uint8_t cmd0[] = {0x40, 0x00, 0x00, 0x00, 0x00, 0x95};
-
-    HAL_Delay(10);
-    // 1. Снимаем CS и даем 10 байт (80 тактов) для инициализации чипа
-    HAL_GPIO_WritePin(SD_CS_GPIO_Port, SD_CS_Pin, GPIO_PIN_SET);
-    for(uint8_t i = 0; i < 100; i++) {
-        SPI_TransmitReceive(0xFF);
-    }
-
-    response = sd_cmd(cmd0);
-
-    return response;
-}
-
-uint8_t sd_cmd8(void)
-{
-uint8_t cmd8[] = {0x48, 0x00, 0x00, 0x01, 0xAA, 0x87};
-uint8_t r1;
-uint8_t r7[4]; // Дополнительные 4 байта ответа
-
-// 1. Активируем карту
-HAL_GPIO_WritePin(SD_CS_GPIO_Port, SD_CS_Pin, GPIO_PIN_RESET);
-
-// 2. Отправляем команду
-HAL_SPI_Transmit(&hspi1, cmd8, 6, HAL_MAX_DELAY);
-
-// 3. Ждем первый байт ответа (R1)
-uint8_t retry = 0;
-do {
-    r1 = SPI_TransmitReceive(0xFF);
-    retry++;
-} while (r1 == 0xFF && retry < 10);
-
-// 4. Если ответ 0x01, считываем остальные 4 байта (Response R7)
-if (r1 == 0x01) 
-    sd_get_r7(r7);
-
-// 5. Деактивируем карту
-HAL_GPIO_WritePin(SD_CS_GPIO_Port, SD_CS_Pin, GPIO_PIN_SET);
-SPI_TransmitReceive(0xFF); // Завершающие такты
-
-return r7[3];
-}
-
-void sd_init()
-{
-  uint8_t r1;
-  uint8_t r7[4];
-
-  if(SD_GoIdleState() != SD_R1_IDLE_STATE)
-  {
-    return;
-  }
-  SPI_TransmitReceive(0xFF);
-
-  if(sd_cmd8() != 0xAA)
-  {
-    return;
-  }
-  SPI_TransmitReceive(0xFF);
-
-  do
-  {
-    r1 = sd_acmd(ACMD41);
-  } while( r1 == 0x01);
-  if(r1 > 0x00)
-  {
-    return;
-  }
-  SPI_TransmitReceive(0xFF);
-
-  r1 = sd_cmd(CMD58);
-  if(r1 > 1)
-    return;
-  sd_get_r7(r7);
-  SPI_TransmitReceive(0xFF);
-
-  if((r7[0] >> 6) & 0x01) {
-    // Карта SDHC или SDXC (блочная адресация)
-  } else {
-    // Карта SDSC (байтовая адресация)
-    r1 = sd_cmd(CMD16);
-    SPI_TransmitReceive(0xFF);
-    if (r1 & 0x80) return;
-  }
-
-
-}
 /* USER CODE END 0 */
 
 /**
@@ -314,15 +129,56 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  sd_init();
-
+/* Mount SD Card */
+  if(f_mount(&fs, "", 0) != FR_OK)
+    _Error_Handler(__FILE__, __LINE__);
+  
+  /* Open file to write */
+  if(f_open(&fil, "first.txt", FA_OPEN_ALWAYS | FA_READ | FA_WRITE) != FR_OK)
+    _Error_Handler(__FILE__, __LINE__);
+  
+  /* Check free space */
+  if(f_getfree("", &fre_clust, &pfs) != FR_OK)
+    _Error_Handler(__FILE__, __LINE__);
+  
+  total = (uint32_t)((pfs->n_fatent - 2) * pfs->csize * 0.5);
+  free = (uint32_t)(fre_clust * pfs->csize * 0.5);   
+    
+  /* Free space is less than 1kb */
+  if(free < 1)
+    _Error_Handler(__FILE__, __LINE__);  
+  
+  /* Writing text */
+  f_puts("STM32 SD Card I/O Example via SPI\n", &fil);  
+  f_puts("Save the world!!!", &fil);
+  
+  /* Close file */
+  if(f_close(&fil) != FR_OK)
+    _Error_Handler(__FILE__, __LINE__);  
+  
+  /* Open file to read */
+  if(f_open(&fil, "first.txt", FA_READ) != FR_OK)
+    _Error_Handler(__FILE__, __LINE__);
+  
+  while(f_gets(buffer, sizeof(buffer), &fil))
+  {
+    //printf("%s", buffer);
+  }
+  
+  /* Close file */
+  if(f_close(&fil) != FR_OK)
+    _Error_Handler(__FILE__, __LINE__);     
+  
+  /* Unmount SDCARD */
+  if(f_mount(NULL, "", 1) != FR_OK)
+    _Error_Handler(__FILE__, __LINE__);  
+  
   while (1)
   {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
   }
-  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET);
   /* USER CODE END 3 */
 }
 
@@ -430,7 +286,15 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-
+void _Error_Handler(char * file, int line)
+{
+  /* USER CODE BEGIN Error_Handler_Debug */
+  /* User can add his own implementation to report the HAL error return state */
+  while(1) 
+  {
+  }
+  /* USER CODE END Error_Handler_Debug */ 
+}
 /* USER CODE END 4 */
 
 /**

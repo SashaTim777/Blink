@@ -37,6 +37,16 @@ extern "C" {
 /* Exported types ------------------------------------------------------------*/
 /* USER CODE BEGIN ET */
 
+#define SD_WREN_Pin GPIO_PIN_14
+#define SD_WREN_GPIO_Port GPIOB
+#define SD_DETECT_Pin GPIO_PIN_15
+#define SD_DETECT_GPIO_Port GPIOB
+#define SD_CS_Pin GPIO_PIN_0
+#define SD_CS_GPIO_Port GPIOB
+#define LED1_Pin GPIO_PIN_8
+#define LED1_GPIO_Port GPIOA
+#define LED2_Pin GPIO_PIN_9
+#define LED2_GPIO_Port GPIOA
 /* USER CODE END ET */
 
 /* Exported constants --------------------------------------------------------*/
