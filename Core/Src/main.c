@@ -32,7 +32,10 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define KEY_FIRST 1
+  #define KEY_SECOND 2
+  #define KEY_FIRST 1
+  #define KEY_NOKEY 0
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -42,6 +45,8 @@
 
 /* Private variables ---------------------------------------------------------*/
 SPI_HandleTypeDef hspi1;
+
+UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
 // CMD0: Сброс карты (аргумент 0, CRC 0x95)
@@ -73,17 +78,51 @@ FATFS *pfs;
 FIL fil;
 FRESULT fres;
 DWORD fre_clust;
-uint32_t total, free;
-char buffer[100];
+uint32_t total;
+char buffer[512];
+
+int b_numer = 2;
+int press_slot = 0;
+int was_pressed = 0;
+int key_state;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_SPI1_Init(void);
-void _Error_Handler(char * file, int line);
+static void MX_USART1_UART_Init(void);
+static void MX_NVIC_Init(void);
 /* USER CODE BEGIN PFP */
+void key_init();
+void sd_draw(const TCHAR *path)
+{
+  /* Open file to write */
+  if(f_open(&fil, path, FA_READ) != FR_OK)
+    _Error_Handler(__FILE__, __LINE__);
+  
+  
+  ST7735_Select();
+  ST7735_SetAddressWindow(0,0,128,160);
+  ST7735_Unselect();
 
+  int bytesRead = 0;
+
+
+  do {
+    fres = f_read(&fil,buffer, sizeof(buffer),&bytesRead);
+
+    ST7735_Select();
+    ST7735_WriteData(buffer,bytesRead);
+    ST7735_Unselect();
+
+  } while(fres == FR_OK && bytesRead != 0);
+
+   /* Close file */
+  if(f_close(&fil) != FR_OK)
+    _Error_Handler(__FILE__, __LINE__);     
+  
+}
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -109,6 +148,8 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+  
+
 
   /* USER CODE END Init */
 
@@ -123,61 +164,59 @@ int main(void)
   MX_GPIO_Init();
   MX_SPI1_Init();
   MX_FATFS_Init();
+  MX_USART1_UART_Init();
+
+  /* Initialize interrupts */
+  MX_NVIC_Init();
   /* USER CODE BEGIN 2 */
 
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+
+
 /* Mount SD Card */
   if(f_mount(&fs, "", 0) != FR_OK)
     _Error_Handler(__FILE__, __LINE__);
   
-  /* Open file to write */
-  if(f_open(&fil, "first.txt", FA_OPEN_ALWAYS | FA_READ | FA_WRITE) != FR_OK)
-    _Error_Handler(__FILE__, __LINE__);
+  
   
   /* Check free space */
   if(f_getfree("", &fre_clust, &pfs) != FR_OK)
     _Error_Handler(__FILE__, __LINE__);
   
-  total = (uint32_t)((pfs->n_fatent - 2) * pfs->csize * 0.5);
-  free = (uint32_t)(fre_clust * pfs->csize * 0.5);   
-    
-  /* Free space is less than 1kb */
-  if(free < 1)
-    _Error_Handler(__FILE__, __LINE__);  
-  
+ 
   /* Writing text */
-  f_puts("STM32 SD Card I/O Example via SPI\n", &fil);  
-  f_puts("Save the world!!!", &fil);
   
   /* Close file */
-  if(f_close(&fil) != FR_OK)
-    _Error_Handler(__FILE__, __LINE__);  
+   //if(f_close(&fil) != FR_OK)
+    //_Error_Handler(__FILE__, __LINE__);  
   
-  /* Open file to read */
-  if(f_open(&fil, "first.txt", FA_READ) != FR_OK)
-    _Error_Handler(__FILE__, __LINE__);
-  
-  while(f_gets(buffer, sizeof(buffer), &fil))
+  ST7735_Unselect();
+  ST7735_Init();
+
+  while (1)
   {
-    //printf("%s", buffer);
+    sd_draw("img.raw");
+    HAL_Delay(2000);
+    sd_draw("sisi.raw");
+    HAL_Delay(2000);
+    sd_draw("power.raw");
+    HAL_Delay(2000);
   }
-  
-  /* Close file */
-  if(f_close(&fil) != FR_OK)
-    _Error_Handler(__FILE__, __LINE__);     
-  
+
   /* Unmount SDCARD */
   if(f_mount(NULL, "", 1) != FR_OK)
     _Error_Handler(__FILE__, __LINE__);  
-  
+
   while (1)
   {
+    
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    HAL_Delay(1000);
   }
   /* USER CODE END 3 */
 }
@@ -200,7 +239,7 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
-  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL2;
+  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL9;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
@@ -212,13 +251,24 @@ void SystemClock_Config(void)
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
   RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
   RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
   RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
 
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_0) != HAL_OK)
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2) != HAL_OK)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief NVIC Configuration.
+  * @retval None
+  */
+static void MX_NVIC_Init(void)
+{
+  /* EXTI3_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(EXTI3_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(EXTI3_IRQn);
 }
 
 /**
@@ -244,7 +294,7 @@ static void MX_SPI1_Init(void)
   hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
   hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
   hspi1.Init.NSS = SPI_NSS_SOFT;
-  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_128;
+  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_4;
   hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
   hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
   hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
@@ -256,6 +306,39 @@ static void MX_SPI1_Init(void)
   /* USER CODE BEGIN SPI1_Init 2 */
 
   /* USER CODE END SPI1_Init 2 */
+
+}
+
+/**
+  * @brief USART1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART1_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART1_Init 0 */
+
+  /* USER CODE END USART1_Init 0 */
+
+  /* USER CODE BEGIN USART1_Init 1 */
+
+  /* USER CODE END USART1_Init 1 */
+  huart1.Instance = USART1;
+  huart1.Init.BaudRate = 115200;
+  huart1.Init.WordLength = UART_WORDLENGTH_8B;
+  huart1.Init.StopBits = UART_STOPBITS_1;
+  huart1.Init.Parity = UART_PARITY_NONE;
+  huart1.Init.Mode = UART_MODE_TX_RX;
+  huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart1.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART1_Init 2 */
+
+  /* USER CODE END USART1_Init 2 */
 
 }
 
@@ -274,14 +357,37 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0|GPIO_PIN_1|GPIO_PIN_10, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_8, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin : PA3 */
+  GPIO_InitStruct.Pin = GPIO_PIN_3;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING_FALLING;
+  GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
   /*Configure GPIO pin : PB0 */
   GPIO_InitStruct.Pin = GPIO_PIN_0;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : PB1 PB10 */
+  GPIO_InitStruct.Pin = GPIO_PIN_1|GPIO_PIN_10;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : PA8 */
+  GPIO_InitStruct.Pin = GPIO_PIN_8;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
 }
 
@@ -295,6 +401,14 @@ void _Error_Handler(char * file, int line)
   }
   /* USER CODE END Error_Handler_Debug */ 
 }
+
+
+
+
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin) {
+
+    
+}
 /* USER CODE END 4 */
 
 /**
@@ -305,8 +419,7 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
+  while(1) 
   {
   }
   /* USER CODE END Error_Handler_Debug */

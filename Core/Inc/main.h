@@ -47,6 +47,12 @@ extern "C" {
 #define LED1_GPIO_Port GPIOA
 #define LED2_Pin GPIO_PIN_9
 #define LED2_GPIO_Port GPIOA
+#define KEY_R1_Pin GPIO_PIN_3
+#define KEY_R1_GPIO_Port GPIOB
+#define KEY_C1_Pin GPIO_PIN_15
+#define KEY_C1_Port GPIOA
+#define KEY_R2_Pin GPIO_PIN_3
+#define KEY_R2_Port GPIOB
 /* USER CODE END ET */
 
 /* Exported constants --------------------------------------------------------*/
